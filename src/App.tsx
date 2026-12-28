@@ -1,16 +1,18 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArchivalIndex } from './components/ArchivalIndex';
-import { Colophon } from './components/Colophon';
-import { DiffuseCanvas } from './components/DiffuseCanvas';
-import { ExhibitionPlates } from './components/ExhibitionPlates';
-import { FloatingPreview } from './components/FloatingPreview';
-import { Header } from './components/Header';
-import { Hero } from './components/Hero';
-import { MonographDrawer } from './components/MonographDrawer';
-import { PERSONAL_SITES, WORKS, type WorkItem } from './data/works';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AuthorCard } from './components/AuthorCard';
+import { FloatingHud, type FilterCategory, type ViewMode } from './components/FloatingHud';
+import { KineticArcStage, type KineticArcHandle } from './components/KineticArcStage';
+import { MagneticIndexStage } from './components/MagneticIndexStage';
+import { MagneticReticle } from './components/MagneticReticle';
+import { MonographSheet } from './components/MonographSheet';
+import { ReactiveFieldCanvas, type FieldImpulse } from './components/ReactiveFieldCanvas';
+import { SpatialLightTable, type SpatialTableHandle } from './components/SpatialLightTable';
+import { ALL_EXHIBITS, type WorkItem } from './data/works';
+import type { FormationMode } from './physics/layouts';
+import { soundEngine } from './physics/sound';
 
-const DEFAULT_PAPER_PALETTE: [string, string, string] = ['#DEC3A4', '#9EB5D0', '#D9896C'];
-const DEFAULT_NOCTURNE_PALETTE: [string, string, string] = ['#2C3E6B', '#674E78', '#C85A3F'];
+const DEFAULT_NOCTURNE_PALETTE: [string, string, string] = ['#2B3A67', '#5B7CFA', '#E86342'];
+const DEFAULT_PAPER_PALETTE: [string, string, string] = ['#DEC3A4', '#8FA8C8', '#D97B59'];
 
 type Theme = 'paper' | 'nocturne';
 type Lang = 'zh' | 'en';
@@ -18,12 +20,12 @@ type Lang = 'zh' | 'en';
 export function App() {
   const [theme, setTheme] = useState<Theme>(() => {
     try {
-      const saved = window.localStorage.getItem('aircrushin-theme');
+      const saved = window.localStorage.getItem('aircrushin-theme-v2');
       if (saved === 'paper' || saved === 'nocturne') return saved;
     } catch {
       // ignore
     }
-    return 'paper';
+    return 'nocturne';
   });
 
   const [lang, setLang] = useState<Lang>(() => {
@@ -36,23 +38,69 @@ export function App() {
     return 'zh';
   });
 
-  const [hoveredPalette, setHoveredPalette] = useState<[string, string, string] | null>(null);
-  const [hoveredIndexWork, setHoveredIndexWork] = useState<WorkItem | null>(null);
-  const [selectedWork, setSelectedWork] = useState<WorkItem | null>(null);
-  const [drawerList, setDrawerList] = useState<WorkItem[]>(WORKS);
+  const [viewMode, setViewMode] = useState<ViewMode>(() => {
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      return 'arc';
+    }
+    return 'table';
+  });
 
-  const featuredWorks = useMemo(() => WORKS.filter((w) => w.featured), []);
-  const liveCount = useMemo(() => WORKS.filter((w) => w.status === 'live').length, []);
-  const archiveCount = useMemo(() => WORKS.filter((w) => w.status === 'archive').length, []);
+  const [category, setCategory] = useState<FilterCategory>('all');
+  const [showArchive, setShowArchive] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [soundEnabled, setSoundEnabled] = useState(false);
+  const [authorOpen, setAuthorOpen] = useState(false);
+  const [zoom, setZoom] = useState(1);
+  const [hasInteracted, setHasInteracted] = useState(false);
+
+  const [focusedWork, setFocusedWork] = useState<WorkItem | null>(null);
+  const [selectedWork, setSelectedWork] = useState<WorkItem | null>(null);
+
+  const tableRef = useRef<SpatialTableHandle | null>(null);
+  const arcRef = useRef<KineticArcHandle | null>(null);
+  const impulseRef = useRef<FieldImpulse | null>(null);
+  const cameraOffsetRef = useRef<{ x: number; y: number; zoom: number }>({ x: 0, y: 0, zoom: 1 });
+
+  const liveTotal = useMemo(
+    () => ALL_EXHIBITS.filter((w) => w.status === 'live').length,
+    []
+  );
+  const archiveTotal = useMemo(
+    () => ALL_EXHIBITS.filter((w) => w.status === 'archive').length,
+    []
+  );
+
+  const visibleWorks = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return ALL_EXHIBITS.filter((work) => {
+      if (!showArchive && work.status === 'archive') return false;
+      if (category !== 'all' && work.category !== category) return false;
+      if (!q) return true;
+      const haystack = [
+        work.title.zh,
+        work.title.en,
+        work.subtitle.zh,
+        work.subtitle.en,
+        work.summary.zh,
+        work.summary.en,
+        ...work.tech,
+        work.year,
+        work.catalogNumber,
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [category, showArchive, searchQuery]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) {
-      meta.setAttribute('content', theme === 'paper' ? '#F6F4EE' : '#0C0C0E');
+      meta.setAttribute('content', theme === 'paper' ? '#F3EFE7' : '#09090B');
     }
     try {
-      window.localStorage.setItem('aircrushin-theme', theme);
+      window.localStorage.setItem('aircrushin-theme-v2', theme);
     } catch {
       // ignore
     }
@@ -69,81 +117,161 @@ export function App() {
 
   const activePalette: [string, string, string] = useMemo(() => {
     if (selectedWork) return selectedWork.palette;
-    if (hoveredIndexWork) return hoveredIndexWork.palette;
-    if (hoveredPalette) return hoveredPalette;
-    return theme === 'paper' ? DEFAULT_PAPER_PALETTE : DEFAULT_NOCTURNE_PALETTE;
-  }, [selectedWork, hoveredIndexWork, hoveredPalette, theme]);
-
-  const handleSelectPlate = useCallback((work: WorkItem) => {
-    setDrawerList(featuredWorks);
-    setSelectedWork(work);
-  }, [featuredWorks]);
-
-  const handleSelectIndexWork = useCallback((work: WorkItem, visibleList: WorkItem[]) => {
-    setDrawerList(visibleList.length > 0 ? visibleList : WORKS);
-    setSelectedWork(work);
-  }, []);
+    if (focusedWork) return focusedWork.palette;
+    return theme === 'nocturne' ? DEFAULT_NOCTURNE_PALETTE : DEFAULT_PAPER_PALETTE;
+  }, [selectedWork, focusedWork, theme]);
 
   const { prevWork, nextWork } = useMemo(() => {
     if (!selectedWork) return { prevWork: null, nextWork: null };
-    const idx = drawerList.findIndex((w) => w.id === selectedWork.id);
+    const list = visibleWorks.length > 0 ? visibleWorks : ALL_EXHIBITS;
+    const idx = list.findIndex((w) => w.id === selectedWork.id);
     if (idx === -1) return { prevWork: null, nextWork: null };
     return {
-      prevWork: idx > 0 ? drawerList[idx - 1] : null,
-      nextWork: idx < drawerList.length - 1 ? drawerList[idx + 1] : null,
+      prevWork: idx > 0 ? list[idx - 1] : null,
+      nextWork: idx < list.length - 1 ? list[idx + 1] : null,
     };
-  }, [selectedWork, drawerList]);
+  }, [selectedWork, visibleWorks]);
+
+  const handleInteract = useCallback(() => {
+    setHasInteracted(true);
+  }, []);
+
+  const handleToggleSound = useCallback(() => {
+    setSoundEnabled((prev) => {
+      const next = !prev;
+      soundEngine.setEnabled(next);
+      return next;
+    });
+  }, []);
+
+  const handleFormation = useCallback((mode: FormationMode) => {
+    tableRef.current?.applyFormation(mode);
+  }, []);
+
+  const handleScatter = useCallback(() => {
+    tableRef.current?.scatterImpulse();
+  }, []);
+
+  const handleResetCamera = useCallback(() => {
+    tableRef.current?.resetCamera();
+  }, []);
+
+  const handleZoomBy = useCallback((delta: number) => {
+    tableRef.current?.zoomBy(delta);
+  }, []);
+
+  const handleArcStep = useCallback((delta: number) => {
+    arcRef.current?.stepBy(delta);
+  }, []);
+
+  const handleArcSpin = useCallback(() => {
+    arcRef.current?.spinRandom();
+  }, []);
 
   return (
-    <div className="relative min-h-screen">
-      {/* Ambient Diffuse Light Field & Paper/Film Grain */}
-      <DiffuseCanvas palette={activePalette} theme={theme} />
+    <div className="relative h-[100dvh] w-screen overflow-hidden">
+      {/* Physics-reactive diffuse light field + calibrated darkroom grid & photon motes */}
+      <ReactiveFieldCanvas
+        palette={activePalette}
+        theme={theme}
+        impulseRef={impulseRef}
+        cameraOffsetRef={cameraOffsetRef}
+      />
       <div className="grain-overlay" aria-hidden="true" />
 
-      <Header
-        lang={lang}
-        theme={theme}
-        onToggleLang={() => setLang((prev) => (prev === 'zh' ? 'en' : 'zh'))}
-        onToggleTheme={() => setTheme((prev) => (prev === 'paper' ? 'nocturne' : 'paper'))}
-      />
+      {/* Full-viewport Project-First Stage (y = 0) */}
+      <main className="relative z-10 h-full w-full">
+        {viewMode === 'table' && (
+          <SpatialLightTable
+            ref={tableRef}
+            works={visibleWorks}
+            lang={lang}
+            onSelectWork={setSelectedWork}
+            onHoverWork={setFocusedWork}
+            onZoomChange={setZoom}
+            onInteract={handleInteract}
+            impulseRef={impulseRef}
+            cameraOffsetRef={cameraOffsetRef}
+          />
+        )}
 
-      <main>
-        <Hero
-          lang={lang}
-          liveCount={liveCount}
-          archiveCount={archiveCount}
-          sitesCount={PERSONAL_SITES.length}
-        />
+        {viewMode === 'arc' && (
+          <KineticArcStage
+            ref={arcRef}
+            works={visibleWorks}
+            lang={lang}
+            onSelectWork={setSelectedWork}
+            onFocusWork={setFocusedWork}
+            onInteract={handleInteract}
+            impulseRef={impulseRef}
+          />
+        )}
 
-        <ExhibitionPlates
-          works={featuredWorks}
-          lang={lang}
-          onSelectWork={handleSelectPlate}
-          onHoverPalette={setHoveredPalette}
-        />
-
-        <ArchivalIndex
-          works={WORKS}
-          lang={lang}
-          onSelectWork={handleSelectIndexWork}
-          onHoverWork={setHoveredIndexWork}
-        />
+        {viewMode === 'index' && (
+          <MagneticIndexStage
+            works={visibleWorks}
+            lang={lang}
+            onSelectWork={setSelectedWork}
+            onHoverWork={setFocusedWork}
+          />
+        )}
       </main>
 
-      <Colophon lang={lang} onHoverPalette={setHoveredPalette} />
+      {/* Minimal Floating Darkroom HUD */}
+      <FloatingHud
+        lang={lang}
+        theme={theme}
+        viewMode={viewMode}
+        category={category}
+        showArchive={showArchive}
+        soundEnabled={soundEnabled}
+        searchQuery={searchQuery}
+        visibleCount={visibleWorks.length}
+        liveTotal={liveTotal}
+        archiveTotal={archiveTotal}
+        zoom={zoom}
+        authorOpen={authorOpen}
+        hasInteracted={hasInteracted}
+        onToggleLang={() => setLang((prev) => (prev === 'zh' ? 'en' : 'zh'))}
+        onToggleTheme={() => setTheme((prev) => (prev === 'nocturne' ? 'paper' : 'nocturne'))}
+        onToggleSound={handleToggleSound}
+        onToggleArchive={() => setShowArchive((prev) => !prev)}
+        onToggleAuthor={() => setAuthorOpen((prev) => !prev)}
+        onChangeView={(mode) => {
+          setViewMode(mode);
+          setHasInteracted(true);
+        }}
+        onChangeCategory={setCategory}
+        onChangeSearch={setSearchQuery}
+        onFormation={handleFormation}
+        onScatter={handleScatter}
+        onResetCamera={handleResetCamera}
+        onZoomBy={handleZoomBy}
+        onArcStep={handleArcStep}
+        onArcSpin={handleArcSpin}
+      />
 
-      {/* Damped-spring floating preview for desktop index hover */}
-      <FloatingPreview work={selectedWork ? null : hoveredIndexWork} lang={lang} />
+      {/* Author Identity & Contact Dossier */}
+      <AuthorCard
+        open={authorOpen}
+        lang={lang}
+        liveCount={liveTotal}
+        archiveCount={archiveTotal}
+        onClose={() => setAuthorOpen(false)}
+      />
 
-      {/* Full Monograph Drawer */}
-      <MonographDrawer
+      {/* Spring-Physics Monograph Inspection Sheet */}
+      <MonographSheet
         work={selectedWork}
         lang={lang}
         prevWork={prevWork}
         nextWork={nextWork}
         onClose={() => setSelectedWork(null)}
-        onNavigate={(next) => setSelectedWork(next)}
+        onNavigate={setSelectedWork}
       />
+
+      {/* Desktop-only Velocity-Stretching Magnetic Reticle */}
+      <MagneticReticle />
     </div>
   );
 }

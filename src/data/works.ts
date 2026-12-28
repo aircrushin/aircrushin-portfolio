@@ -1,4 +1,4 @@
-export type WorkCategory = 'visual' | 'spatial' | 'ai' | 'playful';
+export type WorkCategory = 'visual' | 'spatial' | 'ai' | 'playful' | 'sites';
 
 export type WorkStatus = 'live' | 'archive';
 
@@ -18,6 +18,7 @@ export interface WorkItem {
   curatorialNote: BilingualText;
   category: WorkCategory;
   status: WorkStatus;
+  kind?: 'work' | 'site';
   featured?: boolean;
   year: string;
   stars?: number;
@@ -78,6 +79,10 @@ export const CATEGORY_META: Record<
   playful: {
     label: { zh: '实验交互', en: 'Playful & Web' },
     code: 'PW',
+  },
+  sites: {
+    label: { zh: '个人站点', en: 'Sites' },
+    code: 'ST',
   },
 };
 
@@ -813,3 +818,39 @@ export const PERSONAL_SITES: PersonalSite[] = [
     palette: ['#5C5470', '#B9B4C7', '#D68C65'],
   },
 ];
+
+// Unified 28-piece catalog (18 Live Works + 2 Personal Sites + 8 Archive Works)
+export const PERSONAL_SITE_EXHIBITS: WorkItem[] = PERSONAL_SITES.map((site, idx) => ({
+  id: site.id,
+  slug: site.slug,
+  catalogNumber: `S${idx + 1}`,
+  plateNumber: `SITE 0${idx + 1}`,
+  title: site.title,
+  subtitle: site.role,
+  summary: site.description,
+  curatorialNote: {
+    zh: idx === 0
+      ? '记录独立开发、AI 系统构建与日常技术观察的长期随笔空间，与实验作品共同构成创作者的文字索引。'
+      : '完整保留的上一代个人站点档案，映照不同阶段的视觉语言、排版直觉与作品演进脉络。',
+    en: idx === 0
+      ? 'A living notebook of essays on independent making, AI systems, and creative technology—serving as the written counterpart to the visual archive.'
+      : 'The preserved previous edition of the personal site—capturing an earlier chapter of visual language and portfolio evolution.',
+  },
+  category: 'sites',
+  status: 'live',
+  kind: 'site',
+  year: site.year,
+  tech: idx === 0 ? ['GitHub Pages', 'Essays', 'Indie Dev'] : ['Vercel', 'Personal Archive', 'Web'],
+  liveUrl: site.liveUrl,
+  repoUrl: site.repoUrl,
+  palette: site.palette,
+  motif: idx === 0 ? 'matrix' : 'prism',
+}));
+
+// Ordered: 18 Live Works -> 2 Live Personal Sites -> 8 Archive Works = 28 Total
+export const ALL_EXHIBITS: WorkItem[] = [
+  ...WORKS.filter((w) => w.status === 'live'),
+  ...PERSONAL_SITE_EXHIBITS,
+  ...WORKS.filter((w) => w.status === 'archive'),
+];
+
