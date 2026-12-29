@@ -1,30 +1,50 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { Plugin } from 'vite';
+import { loadEnv, type Plugin } from 'vite';
+import {
+  buildClearSessionCookie,
+  buildSessionCookie,
+  delay,
+  getPasscode,
+  isAuthenticatedFromCookieHeader,
+  isPasscodeConfigured,
+  LOGIN_FAIL_DELAY_MS,
+  signSessionToken,
+  verifyPasscode,
+  type AuthEnv,
+} from './api/_lib/auth.js';
+import {
+  buildSafePreviewFilename,
+  MAX_JSON_BYTES,
+  MIME_TO_EXT,
+  parseImageDataUrl,
+  validateAndNormalizeProjects,
+  verifyImageMagicBytes,
+} from './api/_lib/validation.js';
 
-const VALID_CATEGORIES = new Set(['visual', 'spatial', 'ai', 'playful', 'sites']);
-const VALID_STATUSES = new Set(['live', 'site', 'archive']);
-const VALID_MOTIFS = new Set(['acoustic', 'topography', 'matrix', 'kinetic', 'botanical', 'prism']);
+const LOCAL_MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB in local dev
 
-const MAX_JSON_BYTES = 2 * 1024 * 1024; // 2 MB
-const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
-
-const MIME_TO_EXT: Record<string, string> = {
-  'image/png': '.png',
-  'image/jpeg': '.jpg',
-  'image/webp': '.webp',
-};
-
-function sendJson(res: ServerResponse, status: number, payload: unknown): void {
+function sendJson(
+  res: ServerResponse,
+  status: number,
+  payload: unknown,
+  extraHeaders?: Record<string, string>
+): void {
   const body = JSON.stringify(payload);
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  if (extraHeaders) {
+    for (const [k, v] of Object.entries(extraHeaders)) {
+      res.setHeader(k, v);
+    }
+  }
   res.end(body);
 }
 
-async function readBody(req: IncomingMessage, maxBytes: number): Promise<string> {
+async function readRawBody(req: IncomingMessage, maxBytes: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let total = 0;
@@ -38,183 +58,25 @@ async function readBody(req: IncomingMessage, maxBytes: number): Promise<string>
       chunks.push(chunk);
     });
     req.on('end', () => {
-      resolve(Buffer.concat(chunks).toString('utf8'));
+      resolve(Buffer.concat(chunks));
     });
     req.on('error', (err) => reject(err));
   });
 }
 
-function isHexColor(val: unknown): val is string {
-  return typeof val === 'string' && /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(val.trim());
-}
-
-function normalizeBilingual(val: unknown, fallback = ''): { zh: string; en: string } {
-  if (val && typeof val === 'object') {
-    const obj = val as Record<string, unknown>;
-    const zh = typeof obj.zh === 'string' ? obj.zh.trim() : '';
-    const en = typeof obj.en === 'string' ? obj.en.trim() : '';
-    return {
-      zh: zh || en || fallback,
-      en: en || zh || fallback,
-    };
-  }
-  if (typeof val === 'string') {
-    const t = val.trim() || fallback;
-    return { zh: t, en: t };
-  }
-  return { zh: fallback, en: fallback };
-}
-
-function sanitizeSlug(raw: string): string {
-  return raw
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9-_]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 80);
-}
-
-function validateAndNormalizeProjects(input: unknown): { ok: true; projects: Record<string, unknown>[] } | { ok: false; error: string } {
-  const rawList = Array.isArray(input)
-    ? input
-    : input && typeof input === 'object' && Array.isArray((input as { projects?: unknown }).projects)
-      ? (input as { projects: unknown[] }).projects
-      : null;
-
-  if (!rawList) {
-    return { ok: false, error: 'Payload must be an array or an object with a projects array.' };
-  }
-
-  const seenIds = new Set<string>();
-  const normalized: Record<string, unknown>[] = [];
-
-  for (let i = 0; i < rawList.length; i++) {
-    const item = rawList[i];
-    if (!item || typeof item !== 'object') {
-      return { ok: false, error: `Project at index ${i} must be an object.` };
+function verifyLocalCsrf(req: IncomingMessage): { ok: true } | { ok: false; error: string } {
+  const host = (req.headers.host || '').toLowerCase();
+  const origin = req.headers.origin;
+  if (origin && host) {
+    try {
+      if (new URL(origin).host.toLowerCase() !== host) {
+        return { ok: false, error: 'Cross-origin request rejected.' };
+      }
+    } catch {
+      return { ok: false, error: 'Invalid Origin header.' };
     }
-    const obj = item as Record<string, unknown>;
-
-    const rawId = typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim() : '';
-    const rawSlug = typeof obj.slug === 'string' && obj.slug.trim() ? obj.slug.trim() : rawId;
-    const slug = sanitizeSlug(rawSlug) || `work-${i + 1}`;
-    const id = sanitizeSlug(rawId) || slug;
-
-    if (seenIds.has(id)) {
-      return { ok: false, error: `Duplicate project id "${id}" at index ${i}.` };
-    }
-    seenIds.add(id);
-
-    const title = normalizeBilingual(obj.title);
-    if (!title.zh && !title.en) {
-      return { ok: false, error: `Project "${id}" is missing a title.` };
-    }
-
-    const subtitle = normalizeBilingual(obj.subtitle);
-    const summary = normalizeBilingual(obj.summary);
-    const curatorialNote = normalizeBilingual(obj.curatorialNote);
-
-    const category = typeof obj.category === 'string' && VALID_CATEGORIES.has(obj.category)
-      ? obj.category
-      : 'visual';
-
-    const status = typeof obj.status === 'string' && VALID_STATUSES.has(obj.status)
-      ? obj.status
-      : obj.kind === 'site'
-        ? 'site'
-        : 'live';
-
-    const motif = typeof obj.motif === 'string' && VALID_MOTIFS.has(obj.motif)
-      ? obj.motif
-      : 'prism';
-
-    const rawPalette = Array.isArray(obj.palette) ? obj.palette : [];
-    const palette: [string, string, string] = [
-      isHexColor(rawPalette[0]) ? rawPalette[0].trim() : '#2B3A67',
-      isHexColor(rawPalette[1]) ? rawPalette[1].trim() : '#5B7CFA',
-      isHexColor(rawPalette[2]) ? rawPalette[2].trim() : '#E86342',
-    ];
-
-    const tech = Array.isArray(obj.tech)
-      ? obj.tech
-          .filter((t): t is string => typeof t === 'string')
-          .map((t) => t.trim())
-          .filter(Boolean)
-          .slice(0, 12)
-      : [];
-
-    const catalogNumber =
-      typeof obj.catalogNumber === 'string' && obj.catalogNumber.trim()
-        ? obj.catalogNumber.trim().slice(0, 16)
-        : String(i + 1).padStart(2, '0');
-
-    const plateNumber =
-      typeof obj.plateNumber === 'string' && obj.plateNumber.trim()
-        ? obj.plateNumber.trim().slice(0, 24)
-        : undefined;
-
-    const year =
-      typeof obj.year === 'string' && obj.year.trim()
-        ? obj.year.trim().slice(0, 16)
-        : String(new Date().getFullYear());
-
-    const stars =
-      typeof obj.stars === 'number' && Number.isFinite(obj.stars) && obj.stars > 0
-        ? Math.round(obj.stars)
-        : undefined;
-
-    const liveUrl = typeof obj.liveUrl === 'string' ? obj.liveUrl.trim() : '';
-    const repoUrl = typeof obj.repoUrl === 'string' ? obj.repoUrl.trim() : '';
-
-    const previewImage =
-      typeof obj.previewImage === 'string' && obj.previewImage.trim()
-        ? obj.previewImage.trim()
-        : undefined;
-
-    const clean: Record<string, unknown> = {
-      id,
-      slug,
-      catalogNumber,
-      ...(plateNumber ? { plateNumber } : {}),
-      title,
-      subtitle,
-      summary,
-      curatorialNote,
-      category,
-      status,
-      visible: typeof obj.visible === 'boolean' ? obj.visible : true,
-      featured: typeof obj.featured === 'boolean' ? obj.featured : false,
-      year,
-      ...(stars !== undefined ? { stars } : {}),
-      tech,
-      liveUrl,
-      repoUrl,
-      ...(previewImage ? { previewImage } : {}),
-      palette,
-      motif,
-    };
-
-    normalized.push(clean);
   }
-
-  return { ok: true, projects: normalized };
-}
-
-function verifyImageMagicBytes(buf: Buffer, mime: string): boolean {
-  if (buf.length < 12) return false;
-  if (mime === 'image/png') {
-    return buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
-  }
-  if (mime === 'image/jpeg') {
-    return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
-  }
-  if (mime === 'image/webp') {
-    return (
-      buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
-      buf.subarray(8, 12).toString('ascii') === 'WEBP'
-    );
-  }
-  return false;
+  return { ok: true };
 }
 
 async function atomicWriteText(targetPath: string, content: string): Promise<void> {
@@ -232,7 +94,14 @@ async function atomicWriteText(targetPath: string, content: string): Promise<voi
 
 export function portfolioAdminPlugin(): Plugin {
   let rootDir = process.cwd();
+  let modeName = 'development';
+  let loadedEnv: AuthEnv & Record<string, string | undefined> = {};
   let writeChain: Promise<void> = Promise.resolve();
+
+  const getAuthEnv = (): AuthEnv & Record<string, string | undefined> => ({
+    ...loadedEnv,
+    ...process.env,
+  });
 
   const attachMiddleware = (
     middlewares: {
@@ -263,8 +132,101 @@ export function portfolioAdminPlugin(): Plugin {
         return;
       }
 
+      const env = getAuthEnv();
+      const passcodeConfigured = isPasscodeConfigured(env);
+      const isAuthed = !passcodeConfigured
+        ? true
+        : isAuthenticatedFromCookieHeader(req.headers.cookie, env);
+
+      // GET /api/admin/session
+      if (pathname === '/api/admin/session' && req.method === 'GET') {
+        sendJson(res, 200, {
+          ok: true,
+          authenticated: isAuthed,
+          passcodeConfigured,
+          mode: 'local-disk',
+          repo: env.GITHUB_REPO || 'aircrushin/aircrushin-portfolio',
+          branch: env.GITHUB_BRANCH || 'main',
+          filePath: env.GITHUB_FILE_PATH || 'src/data/projects.json',
+          deployHookConfigured: Boolean(env.VERCEL_DEPLOY_HOOK_URL),
+        });
+        return;
+      }
+
+      // POST /api/admin/login
+      if (pathname === '/api/admin/login' && req.method === 'POST') {
+        const csrf = verifyLocalCsrf(req);
+        if (!csrf.ok) {
+          sendJson(res, 403, { ok: false, error: csrf.error });
+          return;
+        }
+        if (!passcodeConfigured) {
+          sendJson(res, 200, {
+            ok: true,
+            authenticated: true,
+            passcodeConfigured: false,
+            mode: 'local-disk',
+            repo: env.GITHUB_REPO || 'aircrushin/aircrushin-portfolio',
+            branch: env.GITHUB_BRANCH || 'main',
+            filePath: env.GITHUB_FILE_PATH || 'src/data/projects.json',
+            deployHookConfigured: false,
+          });
+          return;
+        }
+        try {
+          const raw = (await readRawBody(req, 16 * 1024)).toString('utf8');
+          const body = JSON.parse(raw) as { passcode?: unknown };
+          if (!verifyPasscode(body.passcode, getPasscode(env))) {
+            await delay(LOGIN_FAIL_DELAY_MS);
+            sendJson(res, 401, { ok: false, error: '口令错误，请重试。 / Invalid passcode.' });
+            return;
+          }
+          const token = signSessionToken(env);
+          const cookie = buildSessionCookie(token, false);
+          sendJson(
+            res,
+            200,
+            {
+              ok: true,
+              authenticated: true,
+              passcodeConfigured: true,
+              mode: 'local-disk',
+              repo: env.GITHUB_REPO || 'aircrushin/aircrushin-portfolio',
+              branch: env.GITHUB_BRANCH || 'main',
+              filePath: env.GITHUB_FILE_PATH || 'src/data/projects.json',
+              deployHookConfigured: false,
+            },
+            { 'Set-Cookie': cookie }
+          );
+        } catch {
+          sendJson(res, 400, { ok: false, error: 'Invalid JSON body.' });
+        }
+        return;
+      }
+
+      // POST /api/admin/logout
+      if (pathname === '/api/admin/logout' && req.method === 'POST') {
+        const csrf = verifyLocalCsrf(req);
+        if (!csrf.ok) {
+          sendJson(res, 403, { ok: false, error: csrf.error });
+          return;
+        }
+        const cookie = buildClearSessionCookie(false);
+        sendJson(
+          res,
+          200,
+          { ok: true, authenticated: !passcodeConfigured },
+          { 'Set-Cookie': cookie }
+        );
+        return;
+      }
+
       // GET /api/admin/projects
       if (pathname === '/api/admin/projects' && req.method === 'GET') {
+        if (!isAuthed) {
+          sendJson(res, 401, { ok: false, error: 'Unauthorized. Please sign in first.' });
+          return;
+        }
         try {
           const [raw, stat] = await Promise.all([
             fs.readFile(projectsFile, 'utf8'),
@@ -273,9 +235,10 @@ export function portfolioAdminPlugin(): Plugin {
           const projects = JSON.parse(raw);
           sendJson(res, 200, {
             ok: true,
-            mode: 'local-file',
+            mode: 'local-disk',
             filePath: 'src/data/projects.json',
             updatedAt: stat.mtime.toISOString(),
+            works: projects,
             projects,
           });
         } catch (err) {
@@ -289,8 +252,17 @@ export function portfolioAdminPlugin(): Plugin {
 
       // PUT /api/admin/projects
       if (pathname === '/api/admin/projects' && req.method === 'PUT') {
+        if (!isAuthed) {
+          sendJson(res, 401, { ok: false, error: 'Unauthorized. Please sign in first.' });
+          return;
+        }
+        const csrf = verifyLocalCsrf(req);
+        if (!csrf.ok) {
+          sendJson(res, 403, { ok: false, error: csrf.error });
+          return;
+        }
         try {
-          const bodyText = await readBody(req, MAX_JSON_BYTES);
+          const bodyText = (await readRawBody(req, MAX_JSON_BYTES)).toString('utf8');
           let parsedBody: unknown;
           try {
             parsedBody = JSON.parse(bodyText);
@@ -305,7 +277,8 @@ export function portfolioAdminPlugin(): Plugin {
             return;
           }
 
-          const formatted = `${JSON.stringify(validated.projects, null, 2)}\n`;
+          const formatted = `${JSON.stringify(validated.projects, null, 2)}
+`;
 
           // Serialize disk writes to prevent concurrent rename races
           const writeTask = writeChain.then(() => atomicWriteText(projectsFile, formatted));
@@ -314,10 +287,11 @@ export function portfolioAdminPlugin(): Plugin {
 
           sendJson(res, 200, {
             ok: true,
-            mode: 'local-file',
+            mode: 'local-disk',
             filePath: 'src/data/projects.json',
             count: validated.projects.length,
             updatedAt: new Date().toISOString(),
+            works: validated.projects,
             projects: validated.projects,
           });
         } catch (err) {
@@ -335,56 +309,77 @@ export function portfolioAdminPlugin(): Plugin {
 
       // POST /api/admin/upload-preview
       if (pathname === '/api/admin/upload-preview' && req.method === 'POST') {
+        if (!isAuthed) {
+          sendJson(res, 401, { ok: false, error: 'Unauthorized. Please sign in first.' });
+          return;
+        }
+        const csrf = verifyLocalCsrf(req);
+        if (!csrf.ok) {
+          sendJson(res, 403, { ok: false, error: csrf.error });
+          return;
+        }
         try {
-          const bodyText = await readBody(req, Math.ceil(MAX_UPLOAD_BYTES * 1.45));
-          let parsedBody: { filename?: unknown; dataUrl?: unknown };
-          try {
-            parsedBody = JSON.parse(bodyText);
-          } catch {
-            sendJson(res, 400, { ok: false, error: 'Invalid JSON body.' });
-            return;
-          }
+          const contentType = String(req.headers['content-type'] || '').toLowerCase();
+          let mime = '';
+          let buffer: Buffer;
+          let rawName: unknown = 'cover';
 
-          const dataUrl = typeof parsedBody.dataUrl === 'string' ? parsedBody.dataUrl : '';
-          const match = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=\s]+)$/.exec(dataUrl);
-          if (!match) {
-            sendJson(res, 400, {
-              ok: false,
-              error: 'Unsupported image format. Only PNG, JPG/JPEG, and WebP are allowed.',
+          if (contentType.includes('multipart/form-data')) {
+            const rawBuf = await readRawBody(req, Math.ceil(LOCAL_MAX_UPLOAD_BYTES * 1.2));
+            const webRes = new Response(new Uint8Array(rawBuf), {
+              headers: { 'content-type': String(req.headers['content-type']) },
             });
+            const form = await webRes.formData();
+            const file = form.get('file');
+            if (!(file instanceof File)) {
+              sendJson(res, 400, { ok: false, error: 'Missing file field in upload.' });
+              return;
+            }
+            if (file.size === 0 || file.size > LOCAL_MAX_UPLOAD_BYTES) {
+              sendJson(res, 413, { ok: false, error: 'Image size must be between 1 byte and 5 MB.' });
+              return;
+            }
+            mime = file.type;
+            if (!MIME_TO_EXT[mime]) {
+              sendJson(res, 400, {
+                ok: false,
+                error: 'Unsupported image format. Only PNG, JPG/JPEG, and WebP are allowed.',
+              });
+              return;
+            }
+            buffer = Buffer.from(await file.arrayBuffer());
+            if (!verifyImageMagicBytes(buffer, mime)) {
+              sendJson(res, 400, { ok: false, error: 'File content does not match declared image type.' });
+              return;
+            }
+            rawName = form.get('filename') || file.name;
+          } else {
+            const bodyText = (await readRawBody(req, Math.ceil(LOCAL_MAX_UPLOAD_BYTES * 1.45))).toString('utf8');
+            let parsedBody: { filename?: unknown; dataUrl?: unknown };
+            try {
+              parsedBody = JSON.parse(bodyText);
+            } catch {
+              sendJson(res, 400, { ok: false, error: 'Invalid JSON body.' });
+              return;
+            }
+            const dataUrl = typeof parsedBody.dataUrl === 'string' ? parsedBody.dataUrl : '';
+            const img = parseImageDataUrl(dataUrl, LOCAL_MAX_UPLOAD_BYTES);
+            if (!img.ok) {
+              sendJson(res, img.status, { ok: false, error: img.error });
+              return;
+            }
+            mime = img.mime;
+            buffer = img.buffer;
+            rawName = parsedBody.filename;
+          }
+
+          const safeName = buildSafePreviewFilename(rawName, mime);
+          if (!safeName.ok) {
+            sendJson(res, 400, { ok: false, error: safeName.error });
             return;
           }
 
-          const mime = match[1];
-          const ext = MIME_TO_EXT[mime];
-          if (!ext) {
-            sendJson(res, 400, { ok: false, error: 'Unsupported MIME type.' });
-            return;
-          }
-
-          const base64 = match[2].replace(/\s+/g, '');
-          const buffer = Buffer.from(base64, 'base64');
-          if (buffer.length === 0 || buffer.length > MAX_UPLOAD_BYTES) {
-            sendJson(res, 413, {
-              ok: false,
-              error: 'Image size must be between 1 byte and 5 MB.',
-            });
-            return;
-          }
-
-          if (!verifyImageMagicBytes(buffer, mime)) {
-            sendJson(res, 400, {
-              ok: false,
-              error: 'File content does not match declared image type.',
-            });
-            return;
-          }
-
-          const rawName = typeof parsedBody.filename === 'string' ? parsedBody.filename : 'cover';
-          const baseName = path.basename(rawName, path.extname(rawName));
-          const safeBase = sanitizeSlug(baseName) || 'cover';
-          const finalFileName = `${safeBase}-${Date.now().toString(36)}${ext}`;
-
+          const finalFileName = safeName.filename;
           await fs.mkdir(previewsDir, { recursive: true });
           const targetPath = path.resolve(previewsDir, finalFileName);
           if (!targetPath.startsWith(previewsDir + path.sep)) {
@@ -406,7 +401,8 @@ export function portfolioAdminPlugin(): Plugin {
 
           sendJson(res, 200, {
             ok: true,
-            path: `./previews/${finalFileName}`,
+            mode: 'local-disk',
+            path: `/previews/${finalFileName}`,
             filename: finalFileName,
             size: buffer.length,
           });
@@ -444,6 +440,8 @@ export function portfolioAdminPlugin(): Plugin {
     name: 'portfolio-admin-persistence',
     configResolved(config) {
       rootDir = config.root;
+      modeName = config.mode;
+      loadedEnv = loadEnv(modeName, rootDir, '');
     },
     configureServer(server) {
       attachMiddleware(server.middlewares, false);
@@ -452,10 +450,8 @@ export function portfolioAdminPlugin(): Plugin {
       attachMiddleware(server.middlewares, true);
     },
     handleHotUpdate(ctx) {
-      const normalizedFile = ctx.file.replaceAll('\\', '/');
+      const normalizedFile = ctx.file.replace(/\\/g, '/');
       if (normalizedFile.endsWith('/src/data/projects.json')) {
-        // Prevent full-page HMR reload when the Admin Console persists to projects.json;
-        // client state updates optimistically and re-syncs from /api/admin/projects.
         return [];
       }
       return undefined;

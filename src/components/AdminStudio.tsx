@@ -6,24 +6,30 @@ import {
   ArrowUp,
   ArrowUpRight,
   Check,
+  Cloud,
   CloudOff,
   Compass,
   Download,
   Edit3,
+  ExternalLink,
   Eye,
   EyeOff,
+  GitCommitHorizontal,
   Globe,
   GripVertical,
   HardDrive,
   Loader2,
+  LogOut,
   Moon,
   Plus,
+  RefreshCw,
   RotateCcw,
   Search,
   Sparkles,
   Star,
   Sun,
   Trash2,
+  Undo2,
   Upload,
   X,
 } from 'lucide-react';
@@ -38,6 +44,7 @@ import {
 } from '../data/works';
 import type { ProjectsStore } from '../data/projects-store';
 import { soundEngine } from '../physics/sound';
+import { AdminPasscodeGate } from './AdminPasscodeGate';
 import { WorkEditorDrawer } from './WorkEditorDrawer';
 import { WorkVisual } from './WorkVisual';
 
@@ -69,7 +76,20 @@ export function AdminStudio({
   onToggleTheme,
   onExitAdmin,
 }: AdminStudioProps) {
-  const { projects, persistenceMode, saveStatus, saveError, hasLocalOverride } = store;
+  const {
+    projects,
+    persistenceMode,
+    session,
+    sessionReady,
+    saveStatus,
+    saveError,
+    hasLocalOverride,
+    dirtyCount,
+    hasUnpublishedChanges,
+    publishStatus,
+    publishError,
+    lastPublishResult,
+  } = store;
 
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
@@ -88,10 +108,12 @@ export function AdminStudio({
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
+  const isDraftMode = persistenceMode === 'github' || persistenceMode === 'github-unconfigured';
+
   const showToast = useCallback((message: string, tone: 'normal' | 'warn' = 'normal') => {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     setToast({ id: Date.now(), message, tone });
-    toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 3000);
   }, []);
 
   useEffect(() => {
@@ -162,16 +184,85 @@ export function AdminStudio({
     async (next: WorkItem[], messageZh: string, messageEn: string) => {
       const ok = await store.saveProjects(next);
       if (ok) {
-        showToast(lang === 'zh' ? messageZh : messageEn, 'normal');
+        if (persistenceMode === 'github') {
+          showToast(
+            lang === 'zh' ? `${messageZh} · 已入草稿` : `${messageEn} · Staged in draft`,
+            'normal'
+          );
+        } else {
+          showToast(lang === 'zh' ? messageZh : messageEn, 'normal');
+        }
       } else {
         showToast(
-          lang === 'zh' ? '保存失败，请检查本地服务状态' : 'Save failed — check local server',
+          lang === 'zh' ? '保存失败，请检查服务状态' : 'Save failed — check server status',
           'warn'
         );
       }
     },
-    [store, lang, showToast]
+    [store, persistenceMode, lang, showToast]
   );
+
+  const handlePublish = async () => {
+    soundEngine.playOpen();
+    const res = await store.publishToGitHub();
+    if (res.ok) {
+      soundEngine.playTick(1.24);
+      const shortSha = res.result.commitSha ? res.result.commitSha.slice(0, 7) : 'committed';
+      showToast(
+        lang === 'zh'
+          ? `已发布到 GitHub (${shortSha})，Vercel 正在重部署`
+          : `Published to GitHub (${shortSha}) — Vercel rebuilding`,
+        'normal'
+      );
+    } else {
+      showToast(res.error, 'warn');
+    }
+  };
+
+  const handleDiscardDraft = () => {
+    soundEngine.playTick(0.9);
+    store.discardDraft();
+    showToast(lang === 'zh' ? '已放弃未发布的草稿修改' : 'Discarded unpublished draft changes');
+  };
+
+  const handleLogout = async () => {
+    soundEngine.playTick(0.88);
+    await store.logout();
+  };
+
+  // Gate: loading session
+  if (!sessionReady) {
+    return (
+      <div
+        data-testid="admin-session-loading"
+        className="admin-dot-grid flex h-[100dvh] w-screen items-center justify-center"
+        style={{ backgroundColor: 'var(--bg)', color: 'var(--ink)' }}
+      >
+        <div
+          className="inline-flex items-center gap-2.5 rounded-full px-4 py-2 text-[12px] font-archival hairline-all"
+          style={{ backgroundColor: 'var(--bg-hud)', color: 'var(--ink-muted)' }}
+        >
+          <Loader2 className="h-3.5 w-3.5 animate-spin" style={{ color: 'var(--accent)' }} />
+          <span>{lang === 'zh' ? '正在验证后台会话...' : 'Verifying session...'}</span>
+        </div>
+      </div>
+    );
+  }
+
+  // Gate: passcode authentication required
+  if (!session.authenticated) {
+    return (
+      <AdminPasscodeGate
+        lang={lang}
+        theme={theme}
+        passcodeConfigured={session.passcodeConfigured}
+        onToggleLang={onToggleLang}
+        onToggleTheme={onToggleTheme}
+        onExitAdmin={onExitAdmin}
+        onLogin={store.login}
+      />
+    );
+  }
 
   const handleToggleVisible = async (work: WorkItem) => {
     soundEngine.playTick(work.visible ? 0.9 : 1.15);
@@ -236,7 +327,7 @@ export function AdminStudio({
       const next = [work, ...projects];
       await persist(
         next,
-        `已新增作品「${work.title.zh}」并落盘`,
+        `已新增作品「${work.title.zh}」`,
         `Added "${work.title.en}"`
       );
     } else {
@@ -255,7 +346,7 @@ export function AdminStudio({
       description:
         lang === 'zh'
           ? '此操作会从作品配置中移除该项目。如果只是暂时不想在前台显示，建议直接关闭左侧的「展示开关」。'
-          : 'This permanently removes the work from your catalog config. To hide it temporarily, toggle the visibility switch instead.',
+          : 'This removes the work from your catalog config. To hide it temporarily, toggle the visibility switch instead.',
       confirmLabel: lang === 'zh' ? '确认删除' : 'Delete Work',
       destructive: true,
       onConfirm: async () => {
@@ -270,7 +361,6 @@ export function AdminStudio({
     });
   };
 
-  // Batch quick actions
   const handleShowAll = async () => {
     const next = projects.map((p) => ({ ...p, visible: true }));
     await persist(
@@ -320,7 +410,8 @@ export function AdminStudio({
   };
 
   const handleExportJson = () => {
-    const blob = new Blob([`${JSON.stringify(projects, null, 2)}\n`], {
+    const blob = new Blob([`${JSON.stringify(projects, null, 2)}
+`], {
       type: 'application/json;charset=utf-8',
     });
     const url = URL.createObjectURL(blob);
@@ -364,8 +455,8 @@ export function AdminStudio({
         title: lang === 'zh' ? '导入配置并覆盖当前作品列表？' : 'Import & Replace Current Catalog?',
         description:
           lang === 'zh'
-            ? `检测到 ${normalized.length} 件作品（其中 ${visCount} 件设为展示）。确认后将立即写入当前存储并同步至前台。`
-            : `Detected ${normalized.length} works (${visCount} visible). Confirming will overwrite the current catalog and sync immediately.`,
+            ? `检测到 ${normalized.length} 件作品（其中 ${visCount} 件设为展示）。确认后将应用到当前配置。`
+            : `Detected ${normalized.length} works (${visCount} visible). Confirming will apply them to the catalog.`,
         confirmLabel: lang === 'zh' ? '确认导入' : 'Confirm Import',
         onConfirm: async () => {
           setConfirmState(null);
@@ -401,6 +492,28 @@ export function AdminStudio({
     { id: 'playful', label: CATEGORY_META.playful.label[lang] },
     { id: 'sites', label: CATEGORY_META.sites.label[lang] },
   ];
+
+  const modeBadgeLabel = (() => {
+    if (persistenceMode === 'detecting') {
+      return lang === 'zh' ? '连接存储中...' : 'Detecting...';
+    }
+    if (persistenceMode === 'local-disk') {
+      if (saveStatus === 'saving') return lang === 'zh' ? '本地直写 · 保存中...' : 'Local Disk · Saving...';
+      if (saveStatus === 'error') return lang === 'zh' ? '保存失败' : 'Save Error';
+      return lang === 'zh' ? '本地文件直写 · 已保存' : 'Local Disk · Saved';
+    }
+    if (persistenceMode === 'github') {
+      if (publishStatus === 'publishing') return lang === 'zh' ? 'GitHub · 发布中...' : 'GitHub · Publishing...';
+      if (hasUnpublishedChanges) {
+        return lang === 'zh' ? `GitHub · ${dirtyCount} 项待发布` : `GitHub · ${dirtyCount} pending`;
+      }
+      return lang === 'zh' ? 'GitHub 自动写回 · 已同步' : 'GitHub Sync · Ready';
+    }
+    if (persistenceMode === 'github-unconfigured') {
+      return lang === 'zh' ? '只读预览 / 导出模式' : 'Read & Export Mode';
+    }
+    return lang === 'zh' ? '静态缓存模式' : 'Static Cache Mode';
+  })();
 
   return (
     <div
@@ -459,49 +572,39 @@ export function AdminStudio({
               className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-archival tracking-[0.06em] hairline-all"
               style={{
                 backgroundColor:
-                  saveStatus === 'error'
+                  saveStatus === 'error' || publishStatus === 'error' || publishStatus === 'conflict'
                     ? 'var(--accent-soft)'
                     : 'var(--bg-subtle)',
                 borderColor:
-                  saveStatus === 'error'
+                  saveStatus === 'error' ||
+                  publishStatus === 'error' ||
+                  publishStatus === 'conflict' ||
+                  hasUnpublishedChanges
                     ? 'var(--accent)'
                     : 'var(--rule)',
                 color: 'var(--ink-muted)',
               }}
             >
-              {saveStatus === 'saving' || persistenceMode === 'detecting' ? (
+              {saveStatus === 'saving' ||
+              publishStatus === 'publishing' ||
+              persistenceMode === 'detecting' ? (
                 <Loader2 className="h-3 w-3 animate-spin" style={{ color: 'var(--accent)' }} />
-              ) : persistenceMode === 'local-file' ? (
+              ) : persistenceMode === 'local-disk' ? (
                 <HardDrive className="h-3 w-3" style={{ color: 'var(--live-dot)' }} />
+              ) : persistenceMode === 'github' ? (
+                <Cloud
+                  className="h-3 w-3"
+                  style={{ color: hasUnpublishedChanges ? 'var(--accent)' : 'var(--live-dot)' }}
+                />
               ) : (
                 <CloudOff className="h-3 w-3" style={{ color: 'var(--accent)' }} />
               )}
 
-              <span className="truncate max-w-[150px] sm:max-w-none">
-                {persistenceMode === 'detecting'
-                  ? lang === 'zh'
-                    ? '连接存储中...'
-                    : 'Detecting...'
-                  : persistenceMode === 'local-file'
-                    ? saveStatus === 'saving'
-                      ? lang === 'zh'
-                        ? '本地文件直写 · 保存中...'
-                        : 'Local File · Saving...'
-                      : saveStatus === 'error'
-                        ? lang === 'zh'
-                          ? '保存失败'
-                          : 'Save Error'
-                        : lang === 'zh'
-                          ? '本地文件直写 · 已保存'
-                          : 'Local File · Saved'
-                    : lang === 'zh'
-                      ? '静态缓存模式 (localStorage)'
-                      : 'Static Cache Mode'}
-              </span>
+              <span className="truncate max-w-[165px] sm:max-w-none">{modeBadgeLabel}</span>
             </div>
           </div>
 
-          {/* Right: Export / Import / Lang / Theme / Return to Portfolio */}
+          {/* Right: Export / Import / Lang / Theme / Lock / Return to Portfolio */}
           <div className="flex items-center gap-1.5 sm:gap-2">
             <input
               ref={importInputRef}
@@ -574,6 +677,20 @@ export function AdminStudio({
               )}
             </button>
 
+            {session.passcodeConfigured && session.authenticated && (
+              <button
+                type="button"
+                data-testid="admin-logout"
+                onClick={handleLogout}
+                title={lang === 'zh' ? '锁定并退出登录' : 'Lock & Sign Out'}
+                className="inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 sm:px-3 text-[10.5px] font-archival uppercase tracking-[0.08em] hairline-all transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] cursor-pointer"
+                style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--ink-muted)' }}
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span className="hidden lg:inline">{lang === 'zh' ? '锁定' : 'Lock'}</span>
+              </button>
+            )}
+
             <button
               type="button"
               data-testid="admin-back-to-portfolio"
@@ -596,6 +713,191 @@ export function AdminStudio({
 
       {/* MAIN CONTENT */}
       <main className="relative z-10 mx-auto max-w-[1340px] px-3.5 py-6 pb-20 sm:px-6 sm:py-8">
+        {/* GITHUB DRAFT & ONE-CLICK PUBLISH BAR */}
+        {persistenceMode === 'github' && hasUnpublishedChanges && (
+          <div
+            data-testid="github-draft-bar"
+            className="animate-spring-pop mb-5 flex flex-wrap items-center justify-between gap-3 rounded-[14px] px-4 py-3 hairline-all backdrop-blur-md"
+            style={{
+              backgroundColor: 'var(--accent-soft)',
+              borderColor: 'var(--accent)',
+              color: 'var(--ink)',
+            }}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <GitCommitHorizontal className="h-4 w-4 shrink-0" style={{ color: 'var(--accent)' }} />
+              <div className="text-[12.5px] leading-snug">
+                <span className="font-medium">
+                  {lang === 'zh'
+                    ? `有 ${dirtyCount} 项未发布修改`
+                    : `${dirtyCount} unpublished ${dirtyCount === 1 ? 'change' : 'changes'}`}
+                </span>
+                <span className="ml-2 font-archival text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                  {lang === 'zh'
+                    ? `合并为单次 Commit 写入 ${session.repo} (${session.branch})`
+                    : `Batched into 1 commit to ${session.repo} (${session.branch})`}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                data-testid="github-discard-btn"
+                disabled={publishStatus === 'publishing'}
+                onClick={handleDiscardDraft}
+                className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[11.5px] font-archival hairline-all transition-colors hover:border-[var(--rule-strong)] disabled:opacity-45 cursor-pointer"
+                style={{ backgroundColor: 'var(--bg-hud-solid)', color: 'var(--ink-muted)' }}
+              >
+                <Undo2 className="h-3.5 w-3.5" />
+                <span>{lang === 'zh' ? '放弃' : 'Discard'}</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="github-publish-btn"
+                disabled={publishStatus === 'publishing'}
+                onClick={handlePublish}
+                className="inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[12px] font-medium transition-opacity hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                style={{ backgroundColor: 'var(--accent)', color: '#FBF9F4' }}
+              >
+                {publishStatus === 'publishing' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Cloud className="h-3.5 w-3.5" />
+                )}
+                <span>
+                  {publishStatus === 'publishing'
+                    ? lang === 'zh'
+                      ? '正在提交...'
+                      : 'Publishing...'
+                    : lang === 'zh'
+                      ? '发布到线上'
+                      : 'Publish Live'}
+                </span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* PUBLISHED SUCCESS BANNER */}
+        {persistenceMode === 'github' && lastPublishResult && !hasUnpublishedChanges && (
+          <div
+            data-testid="github-published-banner"
+            className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-[14px] px-4 py-3 text-[12.5px] hairline-all backdrop-blur-md"
+            style={{
+              backgroundColor: 'var(--bg-plate)',
+              borderColor: 'var(--live-dot)',
+              color: 'var(--ink)',
+            }}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Check className="h-4 w-4 shrink-0" style={{ color: 'var(--live-dot)' }} />
+              <div className="leading-relaxed">
+                {lang === 'zh'
+                  ? '已写入 GitHub，Vercel 正在自动重部署（约 30–60 秒后前台生效）。'
+                  : 'Committed to GitHub — Vercel is rebuilding automatically (~30–60s to go live).'}
+              </div>
+            </div>
+            {lastPublishResult.commitSha && (
+              <a
+                href={lastPublishResult.commitUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 font-archival text-[11px] hairline-all transition-colors hover:border-[var(--rule-strong)]"
+                style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--ink)' }}
+              >
+                <GitCommitHorizontal className="h-3.5 w-3.5" style={{ color: 'var(--live-dot)' }} />
+                <span>{lastPublishResult.commitSha.slice(0, 7)}</span>
+                <ExternalLink className="h-3 w-3 opacity-60" />
+              </a>
+            )}
+          </div>
+        )}
+
+        {/* GITHUB PUBLISH CONFLICT / ERROR BANNER */}
+        {publishError && (
+          <div
+            data-testid="github-publish-error"
+            className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-[14px] px-4 py-3 text-[12.5px] hairline-all"
+            style={{
+              backgroundColor: 'var(--accent-soft)',
+              borderColor: 'var(--accent)',
+              color: 'var(--ink)',
+            }}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <AlertTriangle className="h-4 w-4 shrink-0" style={{ color: 'var(--accent)' }} />
+              <span>{publishError}</span>
+            </div>
+            {publishStatus === 'conflict' && (
+              <button
+                type="button"
+                onClick={() => void store.reloadFromServer()}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-archival hairline-all cursor-pointer"
+                style={{ backgroundColor: 'var(--bg-hud-solid)', color: 'var(--ink)' }}
+              >
+                <RefreshCw className="h-3 w-3" />
+                <span>{lang === 'zh' ? '拉取最新线上配置' : 'Pull Latest'}</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* GITHUB UNCONFIGURED 1-STEP SETUP BANNER */}
+        {persistenceMode === 'github-unconfigured' && (
+          <div
+            data-testid="github-unconfigured-banner"
+            className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-[14px] px-4 py-3.5 text-[12.5px] hairline-all backdrop-blur-md"
+            style={{
+              backgroundColor: 'var(--bg-plate)',
+              borderColor: 'var(--accent)',
+              color: 'var(--ink)',
+            }}
+          >
+            <div className="flex items-start gap-2.5 min-w-0 flex-1">
+              <CloudOff className="mt-0.5 h-4 w-4 shrink-0" style={{ color: 'var(--accent)' }} />
+              <div className="leading-relaxed">
+                <div className="font-medium">
+                  {lang === 'zh'
+                    ? '1 步启用线上自动写回 GitHub & 重部署'
+                    : '1 Step to Enable One-Click GitHub Publish'}
+                </div>
+                <p className="mt-0.5 text-[12px]" style={{ color: 'var(--ink-muted)' }}>
+                  {lang === 'zh'
+                    ? `当前已解锁并可查看、编辑与导出 projects.json。在 Vercel 环境变量添加仅限 ${session.repo}（Contents: Read and write）的 Fine-Grained PAT 作为 GITHUB_TOKEN 并重新部署，即可一键提交到仓库。`
+                    : `You can preview, edit, and export projects.json now. Add a Fine-Grained PAT scoped strictly to ${session.repo} (Contents: Read and write) as GITHUB_TOKEN in Vercel Environment Variables and redeploy to enable direct commits.`}
+                </p>
+              </div>
+            </div>
+            {hasUnpublishedChanges && (
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="font-archival text-[11px]" style={{ color: 'var(--accent)' }}>
+                  {lang === 'zh' ? `${dirtyCount} 项草稿修改` : `${dirtyCount} draft edits`}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleExportJson}
+                  className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[11.5px] font-medium cursor-pointer"
+                  style={{ backgroundColor: 'var(--ink)', color: 'var(--bg)' }}
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>{lang === 'zh' ? '导出 JSON' : 'Export JSON'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDiscardDraft}
+                  className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-archival hairline-all cursor-pointer"
+                  style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--ink-muted)' }}
+                >
+                  <Undo2 className="h-3 w-3" />
+                  <span>{lang === 'zh' ? '还原' : 'Reset'}</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Static Fallback Mode Notice */}
         {persistenceMode === 'static-cache' && (
           <div
@@ -611,8 +913,8 @@ export function AdminStudio({
               <CloudOff className="mt-0.5 h-4 w-4 shrink-0" style={{ color: 'var(--accent)' }} />
               <div className="leading-relaxed">
                 {lang === 'zh'
-                  ? '当前为纯静态部署模式（未检测到本地写入 API），修改会保存在当前浏览器的 localStorage 中。如需同步至源码仓库，请点击「导出」下载 projects.json 覆盖 src/data/projects.json。'
-                  : 'Running in static browser cache mode (no local write API detected). Changes persist in localStorage; use Export to download projects.json and commit it to src/data/projects.json.'}
+                  ? '当前为纯静态部署模式（未检测到写入 API），修改会保存在当前浏览器的 localStorage 中。如需同步至源码仓库，请点击「导出」下载 projects.json 覆盖 src/data/projects.json。'
+                  : 'Running in static browser cache mode (no write API detected). Changes persist in localStorage; use Export to download projects.json and commit it to src/data/projects.json.'}
               </div>
             </div>
             {hasLocalOverride && (
@@ -971,9 +1273,13 @@ export function AdminStudio({
               ? lang === 'zh'
                 ? '清空筛选后可拖拽或上下微调全局顺序'
                 : 'Clear filters to drag-reorder global sequence'
-              : lang === 'zh'
-                ? '支持拖拽手柄排序 · 点击右侧开关实时生效'
-                : 'Drag handle to reorder · Toggle switch saves instantly'}
+              : isDraftMode
+                ? lang === 'zh'
+                  ? '拖拽排序与开关将暂存为草稿，支持单次合并发布'
+                  : 'Reorders & toggles stage as draft for a single commit publish'
+                : lang === 'zh'
+                  ? '支持拖拽手柄排序 · 点击右侧开关实时生效'
+                  : 'Drag handle to reorder · Toggle switch saves instantly'}
           </span>
         </div>
 

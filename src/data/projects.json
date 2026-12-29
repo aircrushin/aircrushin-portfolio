@@ -105,7 +105,7 @@
     },
     "category": "spatial",
     "status": "live",
-    "visible": true,
+    "visible": false,
     "featured": true,
     "year": "2026",
     "tech": [
@@ -270,7 +270,7 @@
     },
     "category": "ai",
     "status": "live",
-    "visible": true,
+    "visible": false,
     "featured": true,
     "year": "2026",
     "tech": [
@@ -311,7 +311,7 @@
     },
     "category": "playful",
     "status": "live",
-    "visible": true,
+    "visible": false,
     "featured": true,
     "year": "2026",
     "tech": [
@@ -512,7 +512,7 @@
     },
     "category": "visual",
     "status": "live",
-    "visible": true,
+    "visible": false,
     "featured": false,
     "year": "2025",
     "tech": [
@@ -552,7 +552,7 @@
     },
     "category": "ai",
     "status": "live",
-    "visible": true,
+    "visible": false,
     "featured": false,
     "year": "2025",
     "tech": [
@@ -672,7 +672,7 @@
     },
     "category": "playful",
     "status": "live",
-    "visible": true,
+    "visible": false,
     "featured": false,
     "year": "2026",
     "tech": [
@@ -712,7 +712,7 @@
     },
     "category": "playful",
     "status": "live",
-    "visible": true,
+    "visible": false,
     "featured": false,
     "year": "2025",
     "tech": [
@@ -753,7 +753,7 @@
     },
     "category": "sites",
     "status": "site",
-    "visible": true,
+    "visible": false,
     "featured": false,
     "year": "2025–2026",
     "tech": [
@@ -794,7 +794,7 @@
     },
     "category": "sites",
     "status": "site",
-    "visible": true,
+    "visible": false,
     "featured": false,
     "year": "2025",
     "tech": [
@@ -834,7 +834,7 @@
     },
     "category": "spatial",
     "status": "archive",
-    "visible": true,
+    "visible": false,
     "featured": false,
     "year": "2026",
     "tech": [
@@ -951,7 +951,7 @@
     },
     "category": "ai",
     "status": "archive",
-    "visible": true,
+    "visible": false,
     "featured": false,
     "year": "2025",
     "tech": [
@@ -990,7 +990,7 @@
     },
     "category": "ai",
     "status": "archive",
-    "visible": true,
+    "visible": false,
     "featured": false,
     "year": "2025",
     "tech": [
@@ -1029,7 +1029,7 @@
     },
     "category": "playful",
     "status": "archive",
-    "visible": true,
+    "visible": false,
     "featured": false,
     "year": "2025",
     "tech": [
@@ -1068,7 +1068,7 @@
     },
     "category": "visual",
     "status": "archive",
-    "visible": true,
+    "visible": false,
     "featured": false,
     "year": "2025",
     "tech": [
@@ -1107,7 +1107,7 @@
     },
     "category": "playful",
     "status": "archive",
-    "visible": true,
+    "visible": false,
     "featured": false,
     "year": "2025",
     "tech": [

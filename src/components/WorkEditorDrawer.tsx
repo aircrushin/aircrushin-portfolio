@@ -825,12 +825,16 @@ export function WorkEditorDrawer({
 
                 <button
                   type="button"
-                  disabled={uploading || persistenceMode !== 'local-file'}
+                  disabled={uploading || (persistenceMode !== 'local-disk' && persistenceMode !== 'github')}
                   title={
-                    persistenceMode !== 'local-file'
+                    persistenceMode !== 'local-disk' && persistenceMode !== 'github'
                       ? lang === 'zh'
-                        ? '本地上传仅在本地开发/预览服务下可用'
-                        : 'Local upload requires local server mode'
+                        ? persistenceMode === 'github-unconfigured'
+                          ? '请先在 Vercel 配置 GITHUB_TOKEN 以启用封面上传'
+                          : '上传封面仅在本地开发或 GitHub 写回模式下可用'
+                        : persistenceMode === 'github-unconfigured'
+                          ? 'Configure GITHUB_TOKEN in Vercel to enable cover uploads'
+                          : 'Cover upload requires local server or GitHub write mode'
                       : undefined
                   }
                   onClick={() => fileInputRef.current?.click()}
@@ -842,7 +846,15 @@ export function WorkEditorDrawer({
                   ) : (
                     <Upload className="h-3.5 w-3.5" />
                   )}
-                  <span>{lang === 'zh' ? '本地上传' : 'Upload'}</span>
+                  <span>
+                    {persistenceMode === 'github'
+                      ? lang === 'zh'
+                        ? '上传至仓库'
+                        : 'Upload'
+                      : lang === 'zh'
+                        ? '本地上传'
+                        : 'Upload'}
+                  </span>
                 </button>
 
                 {draft.previewImage && (
