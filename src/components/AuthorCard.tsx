@@ -1,18 +1,38 @@
 import { useEffect, useState } from 'react';
-import { ArrowUpRight, Check, Copy, Disc3, Github, Mail, MapPin, X } from 'lucide-react';
-import { PREVIEW_IMAGES } from '../data/preview-manifest';
-import { AUTHOR_PROFILE, PERSONAL_SITES } from '../data/works';
+import {
+  ArrowUpRight,
+  Check,
+  Copy,
+  Disc3,
+  Github,
+  Mail,
+  MapPin,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
+import { AUTHOR_PROFILE, type WorkItem } from '../data/works';
 import { soundEngine } from '../physics/sound';
+import { WorkVisual } from './WorkVisual';
 
 interface AuthorCardProps {
   open: boolean;
   lang: 'zh' | 'en';
   liveCount: number;
   archiveCount: number;
+  personalSites: WorkItem[];
   onClose: () => void;
+  onOpenAdmin: () => void;
 }
 
-export function AuthorCard({ open, lang, liveCount, archiveCount, onClose }: AuthorCardProps) {
+export function AuthorCard({
+  open,
+  lang,
+  liveCount,
+  archiveCount,
+  personalSites,
+  onClose,
+  onOpenAdmin,
+}: AuthorCardProps) {
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -101,8 +121,8 @@ export function AuthorCard({ open, lang, liveCount, archiveCount, onClose }: Aut
           </p>
           <p className="mt-2 text-[13px] leading-relaxed" style={{ color: 'var(--ink-muted)' }}>
             {lang === 'zh'
-              ? `共收录 ${liveCount + archiveCount} 件公开作品（${liveCount} 件在线可交互 + ${archiveCount} 件历史归档）。探索声音视觉、实时三维空间、生成艺术与实用 AI 系统。`
-              : `Archiving ${liveCount + archiveCount} public works (${liveCount} live interactive + ${archiveCount} archived repositories) across audiovisual art, spatial 3D, and AI systems.`}
+              ? `当前公开展示 ${liveCount + archiveCount} 件作品（${liveCount} 件在线可交互 + ${archiveCount} 件历史归档）。探索声音视觉、实时三维空间、生成艺术与实用 AI 系统。`
+              : `Currently exhibiting ${liveCount + archiveCount} works (${liveCount} live interactive + ${archiveCount} archived repositories) across audiovisual art, spatial 3D, and AI systems.`}
           </p>
         </div>
 
@@ -184,44 +204,90 @@ export function AuthorCard({ open, lang, liveCount, archiveCount, onClose }: Aut
           </div>
         </div>
 
-        {/* 2 Personal Sites Quick Access */}
+        {/* Dynamic Personal Sites Quick Access */}
+        {personalSites.length > 0 && (
+          <div className="py-4 hairline-b">
+            <div
+              className="mb-2.5 font-archival text-[10px] uppercase tracking-[0.16em]"
+              style={{ color: 'var(--ink-faint)' }}
+            >
+              {lang === 'zh'
+                ? `个人站点 · PERSONAL SITES (${personalSites.length})`
+                : `PERSONAL SITES (${personalSites.length})`}
+            </div>
+            <div className="space-y-2">
+              {personalSites.map((site) => (
+                <a
+                  key={site.id}
+                  href={site.liveUrl || site.repoUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="group flex items-center gap-3 rounded-[12px] p-2.5 hairline-all transition-colors hover:border-[var(--rule-strong)]"
+                  style={{ backgroundColor: 'var(--bg-subtle)' }}
+                >
+                  <div className="h-11 w-16 shrink-0 overflow-hidden rounded-[7px] hairline-all">
+                    <WorkVisual work={site} compact />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-display text-[1.05rem] leading-tight">
+                      {site.title[lang]}
+                    </div>
+                    <div className="truncate text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                      {site.subtitle[lang]}
+                    </div>
+                  </div>
+                  <ArrowUpRight className="h-3.5 w-3.5 shrink-0 opacity-60 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                </a>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Curatorial Studio Admin Entry */}
         <div className="pt-4">
-          <div
-            className="mb-2.5 font-archival text-[10px] uppercase tracking-[0.16em]"
-            style={{ color: 'var(--ink-faint)' }}
+          <button
+            type="button"
+            data-testid="open-admin-from-dossier"
+            onClick={() => {
+              soundEngine.playTick(1.16);
+              onClose();
+              onOpenAdmin();
+            }}
+            className="group flex w-full items-center justify-between gap-3 rounded-[12px] px-3.5 py-3 text-left hairline-all transition-all hover:border-[var(--accent)] cursor-pointer"
+            style={{ backgroundColor: 'var(--bg-subtle)' }}
           >
-            {lang === 'zh' ? '个人站点 · PERSONAL SITES (2)' : 'PERSONAL SITES (2)'}
-          </div>
-          <div className="space-y-2">
-            {PERSONAL_SITES.map((site) => (
-              <a
-                key={site.id}
-                href={site.liveUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="group flex items-center gap-3 rounded-[12px] p-2.5 hairline-all transition-colors hover:border-[var(--rule-strong)]"
-                style={{ backgroundColor: 'var(--bg-subtle)' }}
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full hairline-all transition-colors group-hover:border-[var(--accent)]"
+                style={{ backgroundColor: 'var(--bg-hud-solid)', color: 'var(--accent)' }}
               >
-                <div className="h-11 w-16 shrink-0 overflow-hidden rounded-[7px] hairline-all">
-                  <img
-                    src={PREVIEW_IMAGES[site.slug]}
-                    alt={site.title[lang]}
-                    loading="lazy"
-                    className="h-full w-full object-cover object-top"
-                  />
+                <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.7} />
+              </span>
+              <div className="min-w-0">
+                <div className="text-[12.5px] font-medium" style={{ color: 'var(--ink)' }}>
+                  {lang === 'zh' ? '作品管理后台' : 'Manage Works'}
                 </div>
-                <div className="min-w-0 flex-1">
-                  <div className="truncate font-display text-[1.05rem] leading-tight">
-                    {site.title[lang]}
-                  </div>
-                  <div className="truncate text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-                    {site.role[lang]}
-                  </div>
+                <div className="truncate text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                  {lang === 'zh'
+                    ? '管理展示开关、首屏星图排序与项目信息'
+                    : 'Toggle visibility, curate spotlight order & edit works'}
                 </div>
-                <ArrowUpRight className="h-3.5 w-3.5 shrink-0 opacity-60 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
-              </a>
-            ))}
-          </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <kbd
+                className="hidden sm:inline-flex items-center rounded px-1.5 py-0.5 font-archival text-[9.5px] uppercase tracking-[0.08em] hairline-all"
+                style={{ color: 'var(--ink-faint)', backgroundColor: 'var(--bg-hud-solid)' }}
+              >
+                Alt+A
+              </kbd>
+              <ArrowUpRight
+                className="h-3.5 w-3.5 opacity-60 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
+                style={{ color: 'var(--ink-muted)' }}
+              />
+            </div>
+          </button>
         </div>
       </section>
     </div>

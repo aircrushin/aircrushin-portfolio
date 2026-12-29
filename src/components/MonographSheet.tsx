@@ -42,8 +42,8 @@ export function MonographSheet({
 
   if (!work) return null;
 
-  const isLive = work.status === 'live';
-  const isSite = work.kind === 'site';
+  const isLive = work.status !== 'archive';
+  const isSite = work.status === 'site';
   const catLabel = CATEGORY_META[work.category].label[lang];
 
   const handlePreviewMove = (e: React.PointerEvent<HTMLDivElement>) => {

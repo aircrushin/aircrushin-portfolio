@@ -119,7 +119,7 @@ export function MagneticIndexStage({
           <div className="divide-y divide-[var(--rule)]">
             {works.map((work) => {
               const isArchive = work.status === 'archive';
-              const isSite = work.kind === 'site';
+              const isSite = work.status === 'site';
               const catMeta = CATEGORY_META[work.category];
 
               return (

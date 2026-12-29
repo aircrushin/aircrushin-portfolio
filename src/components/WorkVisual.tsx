@@ -1,6 +1,5 @@
-import { useState } from 'react';
-import { PREVIEW_IMAGES } from '../data/preview-manifest';
-import type { WorkItem } from '../data/works';
+import { useEffect, useState } from 'react';
+import { resolveWorkPreviewUrl, type WorkItem } from '../data/works';
 import { GenerativePlate } from './GenerativePlate';
 
 interface WorkVisualProps {
@@ -18,8 +17,12 @@ export function WorkVisual({
   imgClassName = '',
   priority = false,
 }: WorkVisualProps) {
+  const src = resolveWorkPreviewUrl(work);
   const [failed, setFailed] = useState(false);
-  const src = PREVIEW_IMAGES[work.slug];
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
 
   if (!src || failed) {
     return (

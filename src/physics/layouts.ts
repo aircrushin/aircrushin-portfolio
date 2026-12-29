@@ -67,7 +67,7 @@ export function computeFormation(
   const scaleY = isCompact ? 0.78 : Math.min(1.06, Math.max(0.84, viewportH / 900));
 
   if (mode === 'grid') {
-    const cols = isCompact ? 2 : n <= 2 ? n : n <= 6 ? 3 : n <= 12 ? 4 : 5;
+    const cols = Math.max(1, isCompact ? Math.min(2, n) : n <= 2 ? n : n <= 6 ? 3 : n <= 12 ? 4 : 5);
     const cellW = isCompact ? 250 : 326;
     const cellH = isCompact ? 236 : 284;
     const rows = Math.ceil(n / cols);

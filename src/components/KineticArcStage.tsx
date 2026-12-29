@@ -49,11 +49,11 @@ export const KineticArcStage = forwardRef<KineticArcHandle, KineticArcStageProps
       hoveringActive: false,
     });
 
-    // Clamp position when filter set changes
-    const worksKey = works.map((w) => w.id).join('|');
+    // Clamp position when filter set, order, or curation flags change
+    const worksKey = works.map((w) => `${w.id}:${w.featured ? 1 : 0}:${w.status}`).join('|');
     useEffect(() => {
       const maxIdx = Math.max(0, works.length - 1);
-      if (physRef.current.pos > maxIdx) {
+      if (physRef.current.pos > maxIdx || physRef.current.pos < 0) {
         physRef.current.pos = 0;
         physRef.current.vel = 0;
         physRef.current.targetPos = 0;
@@ -61,7 +61,7 @@ export const KineticArcStage = forwardRef<KineticArcHandle, KineticArcStageProps
       const idx = Math.min(maxIdx, Math.max(0, Math.round(physRef.current.pos)));
       activeIdxRef.current = idx;
       setActiveIdx(idx);
-      if (works[idx]) onFocusWork(works[idx]);
+      onFocusWork(works[idx] ?? null);
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [worksKey]);
 
@@ -340,7 +340,7 @@ export const KineticArcStage = forwardRef<KineticArcHandle, KineticArcStageProps
           >
             {works.map((work, idx) => {
               const isArchive = work.status === 'archive';
-              const isSite = work.kind === 'site';
+              const isSite = work.status === 'site';
               const isCenter = idx === activeIdx;
 
               return (
@@ -498,7 +498,7 @@ export const KineticArcStage = forwardRef<KineticArcHandle, KineticArcStageProps
                 <span>{lang === 'zh' ? '检视详情' : 'Inspect'}</span>
               </button>
 
-              {activeWork.status === 'live' ? (
+              {activeWork.status !== 'archive' ? (
                 <a
                   href={activeWork.liveUrl}
                   target="_blank"
@@ -522,7 +522,7 @@ export const KineticArcStage = forwardRef<KineticArcHandle, KineticArcStageProps
                 </a>
               )}
 
-              {activeWork.status === 'live' && (
+              {activeWork.status !== 'archive' && (
                 <a
                   href={activeWork.repoUrl}
                   target="_blank"

@@ -231,32 +231,38 @@ export function FloatingHud({
 
         {/* Top-Right: Archive, Sound, Lang, Theme */}
         <div className="pointer-events-auto flex items-center gap-1 sm:gap-1.5 shrink-0">
-          <MagneticButton
-            type="button"
-            data-testid="archive-toggle"
-            aria-pressed={showArchive}
-            title={lang === 'zh' ? '切换显示 8 件归档作品' : 'Toggle 8 Archived Works'}
-            onClick={() => {
-              soundEngine.playTick(showArchive ? 0.92 : 1.15);
-              onToggleArchive();
-            }}
-            className="hud-glass inline-flex items-center gap-1 sm:gap-1.5 rounded-full px-2 py-1.5 sm:px-3 sm:py-2 text-[10px] sm:text-[10.5px] font-archival uppercase tracking-[0.08em] sm:tracking-[0.1em] transition-colors cursor-pointer"
-            style={{
-              backgroundColor: showArchive ? 'var(--accent-soft)' : undefined,
-              borderColor: showArchive ? 'var(--accent)' : undefined,
-              color: showArchive ? 'var(--ink)' : 'var(--ink-muted)',
-            }}
-          >
-            <Archive className="h-3 w-3 sm:h-3.5 sm:w-3.5 shrink-0" strokeWidth={1.7} />
-            <span className="hidden lg:inline">
-              {showArchive
-                ? lang === 'zh'
-                  ? `全部 ${liveTotal + archiveTotal}`
-                  : `All ${liveTotal + archiveTotal}`
-                : `+${archiveTotal} ${lang === 'zh' ? '归档' : 'Archive'}`}
-            </span>
-            <span className="lg:hidden">{showArchive ? liveTotal + archiveTotal : `+${archiveTotal}`}</span>
-          </MagneticButton>
+          {(archiveTotal > 0 || showArchive) && (
+            <MagneticButton
+              type="button"
+              data-testid="archive-toggle"
+              aria-pressed={showArchive}
+              title={
+                lang === 'zh'
+                  ? `切换显示 ${archiveTotal} 件归档作品`
+                  : `Toggle ${archiveTotal} Archived Works`
+              }
+              onClick={() => {
+                soundEngine.playTick(showArchive ? 0.92 : 1.15);
+                onToggleArchive();
+              }}
+              className="hud-glass inline-flex items-center gap-1 sm:gap-1.5 rounded-full px-2 py-1.5 sm:px-3 sm:py-2 text-[10px] sm:text-[10.5px] font-archival uppercase tracking-[0.08em] sm:tracking-[0.1em] transition-colors cursor-pointer"
+              style={{
+                backgroundColor: showArchive ? 'var(--accent-soft)' : undefined,
+                borderColor: showArchive ? 'var(--accent)' : undefined,
+                color: showArchive ? 'var(--ink)' : 'var(--ink-muted)',
+              }}
+            >
+              <Archive className="h-3 w-3 sm:h-3.5 sm:w-3.5 shrink-0" strokeWidth={1.7} />
+              <span className="hidden lg:inline">
+                {showArchive
+                  ? lang === 'zh'
+                    ? `全部 ${liveTotal + archiveTotal}`
+                    : `All ${liveTotal + archiveTotal}`
+                  : `+${archiveTotal} ${lang === 'zh' ? '归档' : 'Archive'}`}
+              </span>
+              <span className="lg:hidden">{showArchive ? liveTotal + archiveTotal : `+${archiveTotal}`}</span>
+            </MagneticButton>
+          )}
 
           <MagneticButton
             type="button"
@@ -328,7 +334,7 @@ export function FloatingHud({
       </header>
 
       {/* Subtle Gesture Hint (fades away after first physical interaction) */}
-      {!hasInteracted && viewMode === 'table' && (
+      {!hasInteracted && viewMode === 'table' && visibleCount > 0 && (
         <div
           aria-hidden="true"
           className="pointer-events-none fixed bottom-[76px] left-1/2 z-20 hidden -translate-x-1/2 items-center gap-2 rounded-full px-3.5 py-1 text-[10px] font-archival uppercase tracking-[0.16em] hud-glass opacity-80 sm:inline-flex"

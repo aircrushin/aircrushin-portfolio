@@ -204,10 +204,15 @@ export const SpatialLightTable = forwardRef<SpatialTableHandle, SpatialLightTabl
         camRef.current.springToTarget = true;
         if (mode === 'grid') {
           const n = worksRef.current.length;
+          if (n === 0) {
+            camRef.current.targetZoom = 1;
+            onZoomChange(1);
+            return;
+          }
           const vw = window.innerWidth;
           const vh = window.innerHeight;
           const isCompact = vw < 768;
-          const cols = isCompact ? 2 : n <= 2 ? n : n <= 6 ? 3 : n <= 12 ? 4 : 5;
+          const cols = Math.max(1, isCompact ? Math.min(2, n) : n <= 2 ? n : n <= 6 ? 3 : n <= 12 ? 4 : 5);
           const rows = Math.max(1, Math.ceil(n / cols));
           const cellW = isCompact ? 250 : 326;
           const cellH = isCompact ? 236 : 284;
@@ -266,8 +271,8 @@ export const SpatialLightTable = forwardRef<SpatialTableHandle, SpatialLightTabl
       },
     }));
 
-    // Initialize / update formation when filtered works list changes
-    const worksKey = works.map((w) => w.id).join('|');
+    // Initialize / update formation when filtered works list, order, or curation flags change
+    const worksKey = works.map((w) => `${w.id}:${w.featured ? 1 : 0}:${w.status}`).join('|');
     useEffect(() => {
       const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       const isFirst = bodiesRef.current.size === 0;
@@ -773,7 +778,7 @@ export const SpatialLightTable = forwardRef<SpatialTableHandle, SpatialLightTabl
           {works.map((work, idx) => {
             const dim = getPlateDimensions(work, idx, typeof window !== 'undefined' ? window.innerWidth : 1440);
             const isArchive = work.status === 'archive';
-            const isSite = work.kind === 'site';
+            const isSite = work.status === 'site';
             const catCode = CATEGORY_META[work.category].code;
 
             return (
