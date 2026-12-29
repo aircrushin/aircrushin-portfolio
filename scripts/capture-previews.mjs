@@ -14,7 +14,7 @@ const TARGETS = [
   { slug: 'yidu', url: 'https://aircrushin.github.io/yidu/', waitMs: 3200 },
   { slug: 'wenchuang-quzhou', url: 'https://aircrushin.github.io/wenchuang-quzhou/', waitMs: 2600 },
   { slug: 'quzhou-ancient-city', url: 'https://aircrushin.github.io/quzhou-ancient-city/', waitMs: 3200 },
-  { slug: 'organic-city-art', url: 'https://aircrushin.github.io/organic-city-art/', waitMs: 2800 },
+  { slug: 'organic-city-art', url: 'https://aircrushin.github.io/organic-city-art/', waitMs: 2000, waitForNotLoading: true, wheelSteps: 40 },
   { slug: 'prompt-minder', url: 'https://prompt-minder.com', waitMs: 2200 },
   { slug: 'chairmemo', url: 'https://aircrushin.github.io/chairmemo/', waitMs: 2200 },
   { slug: 'mccourt', url: 'https://mccourt.vercel.app', waitMs: 2200 },
@@ -62,8 +62,18 @@ async function captureOne(browser, target) {
     }
 
     // Best-effort wait for networkidle
-    await page.waitForLoadState('networkidle', { timeout: 6500 }).catch(() => {});
+    await page.waitForLoadState('networkidle', { timeout: target.waitForNotLoading ? 35000 : 6500 }).catch(() => {});
+    if (target.waitForNotLoading) {
+      await page.waitForFunction(() => !document.body.classList.contains('loading'), { timeout: 25000 }).catch(() => {});
+    }
     await page.waitForTimeout(target.waitMs);
+    if (target.wheelSteps) {
+      for (let i = 0; i < target.wheelSteps; i++) {
+        await page.mouse.wheel(0, 480);
+        await page.waitForTimeout(140);
+      }
+      await page.waitForTimeout(1600);
+    }
 
     // Inspect page content to avoid capturing error pages or empty canvases
     const health = await page.evaluate(() => {
